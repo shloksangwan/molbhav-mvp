@@ -11,3 +11,5 @@ go.sh
 start.sh
 node_modules/
 .DS_Store
+backups/
+test/

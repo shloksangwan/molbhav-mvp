@@ -185,6 +185,23 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHea
 const adminLoginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
 const apiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false });
 
+// The limiters above live in one server copy's memory; on Vercel many copies come and go, so they
+// reset. These limits are counted in the database, so they hold across every copy.
+const WINDOW_MS = 15 * 60 * 1000;
+const LIMITS = { 'login-email': 10, 'login-ip': 30, 'admin-ip': 5, 'signup-ip': 10, 'google-ip': 30 };
+// Records the attempt first, then counts it: simultaneous requests each see the ones saved before
+// them, so a burst can't all pass the check before any is recorded.
+async function blocked(bucket, key) {
+  await db.batch([
+    ['DELETE FROM auth_hits WHERE at < ?', new Date(Date.now() - 24 * 3600 * 1000).toISOString()],
+    ['INSERT INTO auth_hits(bucket, key, at) VALUES (?,?,?)', bucket, key, now()],
+  ]);
+  const since = new Date(Date.now() - WINDOW_MS).toISOString();
+  return (await db.get('SELECT COUNT(*) c FROM auth_hits WHERE bucket = ? AND key = ? AND at >= ?', bucket, key, since)).c > LIMITS[bucket];
+}
+const clearHits = (bucket, key) => db.run('DELETE FROM auth_hits WHERE bucket = ? AND key = ?', bucket, key);
+const TOO_MANY = { error: 'Too many attempts. Try again in a few minutes.' };
+
 // =====================================================================
 // PUBLIC SITE  (link 1:  https://your-domain/ )
 // =====================================================================
@@ -203,6 +220,7 @@ app.post('/api/signup', authLimiter, wrap(async (req, res) => {
   if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'Password must be 8–128 characters.' });
   if (businessType && !BUSINESS_TYPES.includes(businessType)) return res.status(400).json({ error: 'Please choose a business type.' });
   if (email === ADMIN_EMAIL.toLowerCase()) return res.status(400).json({ error: 'This email cannot be used here.' });
+  if (await blocked('signup-ip', req.ip)) return res.status(429).json(TOO_MANY);
 
   const hash = await bcrypt.hash(password, 12);
   try {
@@ -222,9 +240,12 @@ app.post('/api/signup', authLimiter, wrap(async (req, res) => {
 app.post('/api/login', authLimiter, wrap(async (req, res) => {
   const email = clean(req.body.email, 254).toLowerCase();
   const password = typeof req.body.password === 'string' ? req.body.password.slice(0, 128) : '';
+  const [byEmail, byIp] = await Promise.all([blocked('login-email', email), blocked('login-ip', req.ip)]);
+  if (byEmail || byIp) return res.status(429).json(TOO_MANY);
   const u = await db.get('SELECT * FROM users WHERE email = ?', email);
   const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY_HASH);
   if (!u || !ok) return res.status(401).json({ error: 'Invalid email or password.' });
+  await clearHits('login-email', email);
   await recordLogin(u.id);
   await createSession(res, { userId: u.id });
   res.json({ user: publicUser(u) });
@@ -234,6 +255,7 @@ app.post('/api/login', authLimiter, wrap(async (req, res) => {
 // (signature, audience = our Client ID, issuer, expiry) and never trust anything the browser claims.
 app.post('/api/google', authLimiter, wrap(async (req, res) => {
   if (!googleClient) return res.status(404).json({ error: 'Google sign-in is not enabled.' });
+  if (await blocked('google-ip', req.ip)) return res.status(429).json(TOO_MANY);
   const credential = typeof req.body.credential === 'string' ? req.body.credential : '';
   if (!credential || credential.length > 4096) return res.status(400).json({ error: 'Google sign-in failed. Please try again.' });
   let p;
@@ -341,6 +363,7 @@ admin.post('/api/login', adminLoginLimiter, wrap(async (req, res) => {
   const email = clean(req.body.email, 254).toLowerCase();
   const password = typeof req.body.password === 'string' ? req.body.password.slice(0, 128) : '';
   const code = clean(req.body.code, 10).replace(/\s/g, '');
+  if (await blocked('admin-ip', req.ip)) return res.status(429).json({ error: 'Too many attempts. Try again later.' });
   const emailOk = crypto.timingSafeEqual(Buffer.from(sha256(email)), Buffer.from(sha256(ADMIN_EMAIL.toLowerCase())));
   const passOk = await bcrypt.compare(password, ADMIN_PASSWORD_HASH);
   const codeOk = ADMIN_TOTP_SECRET ? authenticator.check(code, ADMIN_TOTP_SECRET) : true;
@@ -348,6 +371,7 @@ admin.post('/api/login', adminLoginLimiter, wrap(async (req, res) => {
     await audit('admin_login_failed', `ip=${req.ip}`);
     return res.status(401).json({ error: 'Invalid credentials.' });
   }
+  await clearHits('admin-ip', req.ip);
   await createSession(res, { isAdmin: true });
   await audit('admin_login', `ip=${req.ip}`);
   res.json({ ok: true });

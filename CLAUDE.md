@@ -74,7 +74,9 @@ Two separate links:
 ## Good next steps
 - Add password reset by email (needs an email provider key — server-side env var only).
 - Add an automated test suite (e.g. node:test + supertest) covering the security rules above.
-- Optional: admin "invite-only" mode, user email verification, daily SQLite backups.
+- Optional: admin "invite-only" mode, user email verification.
+- Tests: `npm test` (node:test) covers the security rules, incl. DB-backed rate limits (`auth_hits` table) that hold across Vercel instances.
+- Backups: `npm run backup` writes a gzipped SQL dump to `backups/` (git-ignored, newest 30 kept). Restore: `gunzip -c file.sql.gz | sqlite3 restored.db`.
 
 ## Style
 Brand colours: ink `#111412`, tomato `#E2483A`, leaf `#4CAF6A`, paper `#F7F4EE`, mute `#A9AFA8`.

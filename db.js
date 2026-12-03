@@ -71,6 +71,12 @@ CREATE TABLE IF NOT EXISTS app_meta (
   key   TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE IF NOT EXISTS auth_hits (
+  bucket TEXT NOT NULL,   -- e.g. login-email, login-ip, admin-ip, signup-ip
+  key    TEXT NOT NULL,
+  at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_hits ON auth_hits(bucket, key, at);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_login_events_at ON login_events(at);
 `;

@@ -10,3 +10,4 @@ ADMIN_LOGIN.txt
 LINK.txt
 .vercel
 .env*
+backups/

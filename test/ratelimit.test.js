@@ -22,6 +22,18 @@ test('failed logins for one email stay blocked across server restarts', async ()
   await srv.close();
 });
 
+test('a burst of simultaneous guesses cannot get past the limit', async () => {
+  const srv = await startServer();
+  const target = { name: 'Burst', email: 'burst@example.com', password: 'the-real-password' };
+  await client(srv.base).req('POST', '/api/signup', target);
+  const results = await Promise.all(Array.from({ length: 15 }, (_, i) =>
+    client(srv.base).req('POST', '/api/login', { email: target.email, password: `guess-${i}` })));
+  const checked = results.filter((r) => r.status === 401).length;
+  assert.ok(checked <= 10, `${checked} guesses were checked; the limit is 10`);
+  assert.ok(results.some((r) => r.status === 429));
+  await srv.close();
+});
+
 test('admin login is blocked after 5 failures, across server restarts', async () => {
   let srv = await startServer();
   for (let i = 0; i < 5; i++) {

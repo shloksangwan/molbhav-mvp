@@ -28,6 +28,7 @@ async function startServer() {
   const app = require('../server.js');
   await require('../db.js').ready();
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  server.unref(); // a failed test that never reaches close() must not keep the run hanging
   const base = `http://127.0.0.1:${server.address().port}`;
   return { base, close: () => new Promise((r) => { server.close(r); server.closeAllConnections(); }) };
 }

@@ -442,8 +442,14 @@ admin.get('/', (req, res) => {
 
 app.use(ADMIN_PATH, admin);
 
-// Everything else, including guesses like /admin, gets a plain 404.
-app.use((req, res) => res.status(404).type('text').send('Not found'));
+// Everything else, including guesses like /admin, gets a 404: a page for browsers, plain text for API calls.
+app.use((req, res) => {
+  res.status(404);
+  if (req.method === 'GET' && !req.path.startsWith('/api/') && req.accepts(['text', 'html']) === 'html') {
+    return res.sendFile(path.join(__dirname, 'public', '404.html'));
+  }
+  res.type('text').send('Not found');
+});
 
 // Never leak stack traces.
 app.use((err, req, res, next) => {
